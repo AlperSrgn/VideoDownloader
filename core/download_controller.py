@@ -248,11 +248,19 @@ class DownloadController:
 
     def _finalize_download(self, success_msg_key: str) -> None:
         lang = self.lang
+        # The item is still current here (it is cleared in
+        # _advance_queue_or_reset below). Its preview title, when the preview
+        # fetch has already arrived, tells the user WHICH download finished;
+        # otherwise fall back to the generic message.
+        item = self.queue_view.current_item or {}
+        video_title = ((item.get("preview") or {}).get("title") or "").strip()
         self.send_notification(
             self.get_system_notification_enabled(),
             lang["operation_completed_message"],
-            lang[success_msg_key],
+            video_title or lang[success_msg_key],
             self.notification_icon,
+            open_path=self.app_state.save_location,
+            open_label=lang.get("open_folder_notification_button", "Open folder"),
         )
         self._advance_queue_or_reset()
 

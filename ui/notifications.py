@@ -1,12 +1,14 @@
 """
-User notifications: system notifications (Windows toast via plyer) and the
-in-app toast (a brief label that slides in from the bottom-right corner).
+User notifications: system notifications (native Windows toast via winotify)
+and the in-app toast (a brief label that slides in from the bottom-right
+corner).
 
-System notifications: both call sites — a download finishing (core/download_controller.py) and
-the sidebar's "preview notification" button (main.py) — share the same
-"only if the user's checkbox is on" guard, so it's centralized here
-rather than repeated at each call site. This is also the only place that
-imports plyer, so neither of those two callers needs to know it exists.
+System notifications: both call sites — a download finishing
+(core/download_controller.py) and the sidebar's "preview notification" button
+(main.py) — share the same "only if the user's checkbox is on" guard, so it's
+centralized here rather than repeated at each call site. This is also the only
+place that imports winotify, so neither of those callers needs to know it
+exists.
 
 In-app toast: ToastNotifier (below) owns the slide-in/out animation and its
 timers. The label widget itself is built by build_app_window() and handed in
@@ -15,25 +17,57 @@ shows/hides it, it doesn't decide *when* a toast appears.
 """
 
 import logging
+import os
+import threading
 
-from plyer import notification
+from winotify import Notification, audio
 
 logger = logging.getLogger(__name__)
 
+# Name Windows shows as the toast's source (and in Settings > Notifications).
+# Without this, Windows falls back to the executable's name (e.g. "main.exe").
+APP_DISPLAY_NAME = "Video Downloader"
 
-def notify(enabled: bool, title: str, message: str, icon: str, timeout: int = 3) -> None:
-    """Shows a system notification, unless `enabled` is False — the
-    user's "system_notification" checkbox setting in main.py.
 
-    A failure (e.g. plyer has no backend on this system) is logged and
-    swallowed: a notification must never stop the download queue from
-    moving on to the next item."""
+def _launch_target(path: str) -> str:
+    """What the toast button opens. A plain path works for files and folders
+    in most setups; if a folder does not open on some machine, switch this to
+    `pathlib.Path(path).as_uri()` (a file:/// URI)."""
+    return path
+
+
+def notify(enabled: bool, title: str, message: str, icon: str,
+           open_path: str = None, open_label: str = None) -> None:
+    """Shows a native Windows toast, unless `enabled` is False — the user's
+    "system_notification" checkbox setting in main.py.
+
+    open_path / open_label (both required together) add an action button that
+    opens a folder, file or URL when clicked.
+
+    The toast is shown on a short-lived background thread: winotify starts a
+    PowerShell process to display it, which must not block the Tk main loop.
+    A failure is logged and swallowed: a notification must never stop the
+    download queue from moving on to the next item."""
     if not enabled:
         return
-    try:
-        notification.notify(title=title, message=message, timeout=timeout, app_icon=icon)
-    except Exception as e:
-        logger.warning("System notification failed: %s", e)
+
+    def _show():
+        try:
+            toast = Notification(
+                app_id=APP_DISPLAY_NAME,
+                title=title,
+                msg=message,
+                icon=icon if icon and os.path.isfile(icon) else "",
+                duration="short",
+            )
+            toast.set_audio(audio.Default, loop=False)
+            if open_path and open_label:
+                toast.add_actions(label=open_label, launch=_launch_target(open_path))
+            toast.show()
+        except Exception as e:
+            logger.warning("System notification failed: %s", e)
+
+    threading.Thread(target=_show, daemon=True).start()
 
 
 class ToastNotifier:

@@ -1,5 +1,5 @@
 customtkinter
 Pillow
 psutil
-plyer
-imageio-ffmpeg
+winotify
+imageio-ffmpeg==0.6.0

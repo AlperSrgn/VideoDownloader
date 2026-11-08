@@ -23,7 +23,6 @@ CMD = [
     "--noconsole",
     "--add-binary", f"{FFMPEG_PATH};.",
     "--add-data", "icons;icons",
-    "--hidden-import=plyer.platforms.win.notification",
     "main.py",
 ]
 
