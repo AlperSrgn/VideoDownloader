@@ -155,9 +155,8 @@ def sanitize_filename(name: str) -> str:
     # separators, so no directory traversal via the title).
     name = _WINDOWS_FORBIDDEN_CHARS_RE.sub("", name)
 
-    # Collapse whitespace/newlines, then use underscores for readability.
+    # Collapse whitespace/newlines into single spaces
     name = re.sub(r"\s+", " ", name).strip()
-    name = name.replace(" ", "_")
 
     # Windows silently strips trailing dots/spaces from filenames — do it
     # ourselves so behavior is explicit rather than OS-dependent.
