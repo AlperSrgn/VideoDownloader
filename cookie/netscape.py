@@ -55,17 +55,28 @@ def write_cookie_file(path: str, cookies) -> None:
     """Writes `cookies` to `path` as a Netscape cookies.txt.
 
     Atomic: the data goes to a temp file first and is moved into place with
-    os.replace, so a crash never leaves a half-written cookies.txt behind."""
+    os.replace, so a crash never leaves a half-written cookies.txt behind.
+    If anything fails along the way, the temp file is deleted again and the
+    original exception is re-raised."""
     tmp_path = path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(NETSCAPE_HEADER)
-        for cookie in cookies:
-            f.write(cookie.to_netscape_line() + "\n")
     try:
-        os.chmod(tmp_path, 0o600)  # best effort; limited effect on Windows
-    except OSError:
-        pass
-    os.replace(tmp_path, path)
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(NETSCAPE_HEADER)
+            for cookie in cookies:
+                f.write(cookie.to_netscape_line() + "\n")
+        try:
+            os.chmod(tmp_path, 0o600)  # best effort; limited effect on Windows
+        except OSError:
+            pass
+        os.replace(tmp_path, path)
+    except BaseException:
+        # Any failure (disk full, target locked, interrupt, ...): don't leave
+        # a half-written file with session cookies behind.
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 class CookieFileSummary(NamedTuple):
