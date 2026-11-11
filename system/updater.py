@@ -16,12 +16,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 import webbrowser
 from tkinter import TclError, messagebox
 
 from core.error_classifier import classify_generic_exception
+from settings import load_setting, save_setting
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,11 @@ INSTALLER_MIN_SIZE_BYTES = 50 * 1024 * 1024
 API_TIMEOUT_SECONDS = 10
 DOWNLOAD_TIMEOUT_SECONDS = 30
 DOWNLOAD_CHUNK_BYTES = 256 * 1024
+
+# Automatic check at app launch: at most once per 24 hours. The time of the
+# last *successful* check is stored in config.json (epoch seconds).
+UPDATE_CHECK_INTERVAL_SECONDS = 24 * 60 * 60
+LAST_UPDATE_CHECK_SETTING = "last_update_check"
 
 
 class _DownloadCancelled(Exception):
@@ -151,6 +158,45 @@ def _short_detail(exc: Exception, max_len: int = 160) -> str:
     return text or exc.__class__.__name__
 
 
+def _fetch_latest_release():
+    """Asks GitHub for the active channel's release. Returns
+    (tag_name, installer_url); installer_url is None if the release has no
+    exact installer asset. Blocking network call: run it off the Tk thread.
+    Shared by the manual button check and the automatic startup check.
+
+    Only the exact installer asset is trusted — never fall back to the
+    release page URL, since that's an HTML page, not a binary, and would
+    fail (or worse, be executed as garbage) if used as the "installer"."""
+    api_url = _release_api_url()
+    installer_name = _expected_installer_name()
+    if _is_test_channel():
+        logger.warning("Update channel = TEST (release tag '%s')", TEST_RELEASE_TAG)
+    req = _github_request(
+        api_url,
+        extra_headers={"Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    latest_tag = data.get("tag_name", "")
+    installer_url = next(
+        (a["browser_download_url"] for a in data.get("assets", [])
+         if a.get("name", "").lower() == installer_name.lower()),
+        None,
+    )
+    return latest_tag, installer_url
+
+
+def _is_newer_than_installed(latest_tag: str) -> bool:
+    if _is_test_channel():
+        # Test builds are always offered, regardless of version number.
+        return True
+    try:
+        return _parse_version(latest_tag) > _parse_version(APP_VERSION)
+    except Exception:
+        return latest_tag.lstrip("vV") != APP_VERSION
+
+
 class UpdateChecker:
     """Wires the “Check for Updates” button to GitHub’s Releases API.
     Initialized after the required widgets exist.
@@ -226,28 +272,7 @@ class UpdateChecker:
 
         def worker():
             try:
-                api_url = _release_api_url()
-                installer_name = _expected_installer_name()
-                if _is_test_channel():
-                    logger.warning("Update channel = TEST (release tag '%s')", TEST_RELEASE_TAG)
-                req = _github_request(
-                    api_url,
-                    extra_headers={"Accept": "application/vnd.github+json"},
-                )
-                with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-
-                latest_tag = data.get("tag_name", "")
-                assets = data.get("assets", [])
-                # Only trust the exact installer asset — never fall back to
-                # the release page URL, since that's an HTML page, not a
-                # binary, and would fail (or worse, be executed as garbage)
-                # if used as the "installer" to download and run.
-                installer_url = next(
-                    (a["browser_download_url"] for a in assets
-                     if a.get("name", "").lower() == installer_name.lower()),
-                    None,
-                )
+                latest_tag, installer_url = _fetch_latest_release()
                 self._post(self._on_update_check_done, latest_tag, installer_url)
             except urllib.error.HTTPError as e:
                 logger.warning("Update check failed (HTTP %s): %s", e.code, e)
@@ -270,14 +295,7 @@ class UpdateChecker:
             self._on_update_check_failed()
             return
 
-        if _is_test_channel():
-            # Test builds are always offered, regardless of version number.
-            is_newer = True
-        else:
-            try:
-                is_newer = _parse_version(latest_tag) > _parse_version(APP_VERSION)
-            except Exception:
-                is_newer = latest_tag.lstrip("vV") != APP_VERSION
+        is_newer = _is_newer_than_installed(latest_tag)
 
         if not is_newer:
             messagebox.showinfo(
@@ -320,6 +338,66 @@ class UpdateChecker:
             lang["error_title"],
             lang.get(message_key, lang["update_check_failed_message"]),
             parent=self.root,
+        )
+
+    # ------------------------------------------------------------------
+    # Automatic check at launch
+    # ------------------------------------------------------------------
+    def check_on_startup(self, send_notification, get_enabled, icon):
+        """Silent background check, at most once per 24 hours. If GitHub has
+        a newer version, shows a Windows notification (once per check, so
+        also at most once per 24 hours). Opening the app again within 24
+        hours does nothing.
+
+        No dialogs and no button locking — this must never get in the
+        user's way. A failed check (offline, rate limit) isn't recorded, so
+        the next launch simply tries again.
+
+        send_notification: ui.notifications.notify (it applies the user's
+        "system notification" checkbox itself, via `get_enabled()`).
+        Call from the main (Tk) thread."""
+        try:
+            last_check = float(load_setting(LAST_UPDATE_CHECK_SETTING, 0) or 0)
+        except (TypeError, ValueError):
+            last_check = 0.0
+        elapsed = time.time() - last_check
+        if 0 <= elapsed < UPDATE_CHECK_INTERVAL_SECONDS:
+            return  # checked less than 24h ago (negative = clock was changed: check again)
+
+        def worker():
+            try:
+                latest_tag, _installer_url = _fetch_latest_release()
+            except Exception as e:
+                logger.info("Background update check failed: %s", e)
+                return
+            self._post(self._on_startup_check_done, latest_tag,
+                       send_notification, get_enabled, icon)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_startup_check_done(self, latest_tag, send_notification, get_enabled, icon):
+        """Main thread: records the check time (config.json is only written
+        from the main thread) and notifies if a newer release exists."""
+        if not latest_tag:
+            return
+        save_setting(LAST_UPDATE_CHECK_SETTING, time.time())
+        if not _is_newer_than_installed(latest_tag):
+            return
+
+        lang = self.get_language()
+        title = lang["update_notification_title"]
+        message = (
+            lang["update_notification_message"]
+            .replace("{version}", latest_tag.lstrip("vV"))
+            .replace("{current}", APP_VERSION)
+        )
+        send_notification(
+            get_enabled(),
+            title,
+            message,
+            icon,
+            open_path=f"https://github.com/{GITHUB_REPO}/releases/tag/{latest_tag}",
+            open_label=lang["update_notification_open_button"],
         )
 
     # ------------------------------------------------------------------

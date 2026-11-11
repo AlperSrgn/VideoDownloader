@@ -285,6 +285,14 @@ class App:
         # keep the default selection in sync with the tagged dropdown text
         ui.option_var.set(quality_dropdown_text("1080p", self.app_state.current_language))
 
+        # Once per 24h at launch: silent GitHub version check; a Windows
+        # notification is sent if a newer release exists.
+        self.update_checker.check_on_startup(
+            send_notification=send_notification,
+            get_enabled=lambda: self.system_notification_enabled.get(),
+            icon=self.app_icon,
+        )
+
     @property
     def system_notification_enabled(self):
         """The sidebar's "system_notification" checkbox variable (see
