@@ -25,6 +25,7 @@ from cookie import (
     CookieExportError,
     build_cookie_mode_options,
     cookie_file_exists,
+    cookie_file_path,
     cookie_mode_label,
     export_cookies_from_firefox,
     get_cookie_file_label,
@@ -228,10 +229,22 @@ class CookiePanel:
         self.update_widgets()
 
     def create_file(self) -> None:
-        """Exports the YouTube/Google cookies from Firefox into the app's own
-        cookies.txt (the file yt-dlp reads in "file" mode), then tells the
-        user where it is and offers to open the folder."""
+        """Exports the cookies from Firefox into the app's own cookies.txt (the
+        file yt-dlp reads in "file" mode) and refreshes the sidebar. There is no
+        success dialog; the only one after the export is a warning when Firefox
+        isn't signed in to Google/YouTube.
+
+        Asks for confirmation first: the export reads session cookies, so the
+        user is told what is read, where it is stored, how to delete it and
+        that nothing is sent anywhere by the app."""
         lang = self.app_state.current_language
+
+        if not messagebox.askyesno(
+            lang["cookie_section_label"],
+            lang["cookie_export_confirm_message"].replace("{path}", cookie_file_path()),
+        ):
+            return
+
         try:
             result = export_cookies_from_firefox()
         except Exception as e:  # CookieExportError and anything unexpected
@@ -251,27 +264,15 @@ class CookiePanel:
                 lang["warning_title"],
                 lang["cookie_not_logged_in_message"].replace("{path}", path),
             )
-            return
-
-        message = (
-            lang["cookie_created_message"]
-            .replace("{count}", str(result.count))
-            .replace("{path}", path)
-        )
-        if messagebox.askyesno(lang["cookie_section_label"], message):
-            self.reveal_in_folder(path)
 
     def delete_file(self) -> None:
-        """Deletes the app's own cookies.txt copy after confirmation. A file
-        the user picked with "Choose cookies.txt" was copied here, so their
-        original is never touched."""
+        """Deletes the app's own cookies.txt copy and tells the user it is
+        gone. A file the user picked with "Choose cookies.txt" was copied here,
+        so their original is never touched."""
         lang = self.app_state.current_language
 
         if not cookie_file_exists():
             messagebox.showinfo(lang["cookie_section_label"], lang["cookie_delete_none_message"])
-            return
-
-        if not messagebox.askyesno(lang["cookie_section_label"], lang["cookie_delete_confirm_message"]):
             return
 
         try:
@@ -284,6 +285,7 @@ class CookiePanel:
             return
 
         self.update_widgets()
+        messagebox.showinfo(lang["cookie_section_label"], lang["cookie_deleted_message"])
 
     @staticmethod
     def reveal_in_folder(path: str) -> None:
