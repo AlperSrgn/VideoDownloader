@@ -62,7 +62,13 @@ def set_cookie_browser(browser: str) -> None:
 
 
 def get_cookie_file_label() -> str:
-    """File name to show in the sidebar (NO_FILE_LABEL if there is none)."""
+    """File name to show in the sidebar (NO_FILE_LABEL if there is none).
+
+    The saved name is only shown while the app's cookies.txt really exists, so
+    a file deleted outside the app (e.g. in Explorer) doesn't keep its name
+    in the sidebar."""
+    if not cookie_file_exists():
+        return NO_FILE_LABEL
     return load_setting(_FILE_LABEL_KEY, NO_FILE_LABEL)
 
 

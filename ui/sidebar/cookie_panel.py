@@ -23,6 +23,7 @@ from tkinter import filedialog, messagebox
 from cookie import (
     COOKIE_MODES,
     CookieExportError,
+    FILE_MODES,
     build_cookie_mode_options,
     cookie_file_exists,
     cookie_file_path,
@@ -55,6 +56,7 @@ class CookiePanel:
         self.create_button = None
         self.delete_button = None
         self.file_delete_button = None
+        self._window = None  # the app's top-level window, set by bind_widgets()
 
     def bind_widgets(self, *, mode_var, mode_menu, browser_menu, file_button,
                      file_label, buttons_row,
@@ -82,19 +84,35 @@ class CookiePanel:
         # button) is used.
         self.file_delete_button = file_delete_button
 
+        # cookies.txt can be deleted outside the app (e.g. in Explorer), which
+        # the app can't see happening. The user has to leave the app to do that,
+        # so the file name label is refreshed when the window gets focus back.
+        self._window = mode_menu.winfo_toplevel()
+        self._window.bind("<FocusIn>", self._on_window_focus, add="+")
+
+    def _selected_mode(self) -> str:
+        """The selected cookie mode as a language-independent key, read from
+        the saved setting (change_mode() saves every choice), not parsed from
+        the translated dropdown text."""
+        mode = get_cookie_mode()
+        return mode if mode in COOKIE_MODES else "none"
+
+    def _on_window_focus(self, event) -> None:
+        """<FocusIn> fires for every widget that takes focus inside the window;
+        only the window itself getting focus back matters here. In a file mode
+        ("file" / "firefox_export") the file name label is refreshed, so it
+        shows the dash if cookies.txt was deleted while the app was in the
+        background."""
+        if event.widget is self._window and self._selected_mode() in FILE_MODES:
+            self._refresh_file_label()
+
     # -- Language ------------------------------------------------------------
     def current_mode_key(self) -> str:
         """The selected cookie mode as a language-independent key. Called by
-        App.change_language() BEFORE the language changes, so the dropdown
-        text can still be resolved; at startup the dropdown is still empty,
-        so it falls back to the saved setting."""
-        cookie_mode_key = (
-            resolve_cookie_mode_key(self.mode_var.get(), self.app_state.current_language)
-            or get_cookie_mode()
-        )
-        if cookie_mode_key not in COOKIE_MODES:
-            cookie_mode_key = "none"
-        return cookie_mode_key
+        App.change_language() BEFORE the language changes; it comes from the
+        saved setting, so it doesn't depend on the dropdown text (which is
+        empty at startup and changes with the language)."""
+        return self._selected_mode()
 
     def refresh_language(self, cookie_mode_key: str) -> None:
         """Re-translates the mode menu (call AFTER app_state.current_language
@@ -116,9 +134,7 @@ class CookiePanel:
             firefox_export  Create full width, file name (Delete is in the
                             mode menu's row, like "file" mode)
         """
-        mode = resolve_cookie_mode_key(
-            self.mode_var.get(), self.app_state.current_language
-        )
+        mode = self._selected_mode()
 
         self.browser_menu.pack_forget()
         self.file_label.pack_forget()
