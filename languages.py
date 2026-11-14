@@ -121,6 +121,9 @@ LANGUAGES = {
         "update_notification_title": "Güncelleme mevcut",
         "update_notification_message": "{version} sürümü yayınlandı. Şu anda {current} sürümünü kullanıyorsunuz. Yeniliklerden yararlanmak için uygulamanızı güncelleyebilirsiniz.",
         "update_notification_open_button": "Sürüm notlarını görüntüle",
+        "update_notification_toggle_title": "Güncelleme bildirimleri",
+        "update_notification_enabled_message": "Güncelleme bildirimleri etkinleştirildi. Yeni sürümler kullanıma sunulduğunda bildirim alacaksınız.",
+        "update_notification_disabled_message": "Güncelleme bildirimleri devre dışı bırakıldı. Yeni sürümler için bildirim almayacaksınız.",
 
     },
     "EN": {
@@ -248,6 +251,9 @@ LANGUAGES = {
         "update_notification_title": "Update available",
         "update_notification_message": "Version {version} has been released. You are currently using version {current}. You can update the app to take advantage of the new features.",
         "update_notification_open_button": "View release notes",
+        "update_notification_toggle_title": "Update notifications",
+        "update_notification_enabled_message": "Update notifications are turned on. You'll be notified when a new version is released.",
+        "update_notification_disabled_message": "Update notifications are turned off. You won't be notified about new versions.",
 
     },
     "ES": {
@@ -375,6 +381,9 @@ LANGUAGES = {
         "update_notification_title": "Actualización disponible",
         "update_notification_message": "La versión {version} ya está disponible. Actualmente usas la versión {current}. Puedes actualizar la aplicación para aprovechar las novedades.",
         "update_notification_open_button": "Ver notas de la versión",
+        "update_notification_toggle_title": "Notificaciones de actualización",
+        "update_notification_enabled_message": "Las notificaciones de actualización están activadas. Te avisaremos cuando se publique una nueva versión.",
+        "update_notification_disabled_message": "Las notificaciones de actualización están desactivadas. No recibirás avisos de nuevas versiones.",
     },
     "DE": {
         "download_button": "Herunterladen",
@@ -501,6 +510,9 @@ LANGUAGES = {
         "update_notification_title": "Update verfügbar",
         "update_notification_message": "Version {version} wurde veröffentlicht. Sie verwenden derzeit Version {current}. Sie können die App aktualisieren, um die Neuerungen zu nutzen.",
         "update_notification_open_button": "Versionshinweise anzeigen",
+        "update_notification_toggle_title": "Update-Benachrichtigungen",
+        "update_notification_enabled_message": "Update-Benachrichtigungen sind aktiviert. Sie werden benachrichtigt, sobald eine neue Version veröffentlicht wird.",
+        "update_notification_disabled_message": "Update-Benachrichtigungen sind deaktiviert. Sie werden nicht mehr über neue Versionen benachrichtigt.",
     },
     "IT": {
         "download_button": "Scarica",
@@ -627,6 +639,9 @@ LANGUAGES = {
         "update_notification_title": "Aggiornamento disponibile",
         "update_notification_message": "La versione {version} è stata rilasciata. Stai utilizzando la versione {current}. Puoi aggiornare l'app per usufruire delle novità.",
         "update_notification_open_button": "Visualizza le note di rilascio",
+        "update_notification_toggle_title": "Notifiche di aggiornamento",
+        "update_notification_enabled_message": "Le notifiche di aggiornamento sono attive. Ti avviseremo quando verrà rilasciata una nuova versione.",
+        "update_notification_disabled_message": "Le notifiche di aggiornamento sono disattivate. Non riceverai avvisi sulle nuove versioni.",
     },
     "FR": {
         "download_button": "Télécharger",
@@ -753,5 +768,8 @@ LANGUAGES = {
         "update_notification_title": "Mise à jour disponible",
         "update_notification_message": "La version {version} est disponible. Vous utilisez actuellement la version {current}. Vous pouvez mettre à jour l'application pour profiter des nouveautés.",
         "update_notification_open_button": "Voir les notes de version",
+        "update_notification_toggle_title": "Notifications de mise à jour",
+        "update_notification_enabled_message": "Les notifications de mise à jour sont activées. Vous serez averti lorsqu'une nouvelle version sera publiée.",
+        "update_notification_disabled_message": "Les notifications de mise à jour sont désactivées. Vous ne serez plus averti des nouvelles versions.",
     },
 }

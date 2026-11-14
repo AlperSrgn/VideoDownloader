@@ -137,11 +137,31 @@ def build_sidebar(root, registry, callbacks, sidebar_width: int, sidebar_x: int)
     save_location_value_label.pack(anchor="w", pady=(2, 10), padx=10, fill="x")
 
 
-    # Check for Updates button
-    check_updates_button = sidebar_button(sidebar_content)
-    check_updates_button.pack(anchor="w", pady=(0, 10), padx=10, fill="x")
+    # Check for Updates button + update-notification toggle: one row. The toggle
+    # is an icon-only square button (no text, no tooltip); the explanation is
+    # in the notification it sends when switched on. Its on/off look is applied
+    # by App._refresh_update_notification_button() (main.py).
+    update_row = ctk.CTkFrame(sidebar_content, fg_color="transparent")
+    update_row.pack(anchor="w", pady=(0, 10), padx=10, fill="x")
+
+    check_updates_button = sidebar_button(update_row)
+    check_updates_button.pack(side="left", fill="x", expand=True)
     registry.add(check_updates_button, text="check_updates_button", icon=("refresh.png", "#fbfbfb"))
     # command= is wired up by main.py once its UpdateChecker exists.
+
+    # Persisted state of the automatic update notification, independent of the
+    # "download finished" checkbox above.
+    update_notification_enabled = ctk.BooleanVar(value=load_setting("update_notification", True))
+    update_notification_enabled.trace_add(
+        "write",
+        lambda *_: save_setting("update_notification", update_notification_enabled.get()),
+    )
+    update_notification_button = sidebar_button(
+        update_row, text="", width=30, height=30,
+        command=callbacks.toggle_update_notifications,
+    )
+    update_notification_button.pack(side="left", padx=(6, 0))
+    # Icon and colors depend on the on/off state, so it is not in the registry.
 
     cookie = _build_cookie_section(sidebar_content, registry, callbacks)
 
@@ -187,6 +207,8 @@ def build_sidebar(root, registry, callbacks, sidebar_width: int, sidebar_x: int)
         save_location_button=save_location_button,
         save_location_value_label=save_location_value_label,
         check_updates_button=check_updates_button,
+        update_notification_enabled=update_notification_enabled,
+        update_notification_button=update_notification_button,
         preview_notification_button=preview_notification_button,
         uninstall_button=uninstall_button,
         **vars(cookie),

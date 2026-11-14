@@ -184,6 +184,7 @@ class App:
                 change_language=self.change_language,
                 choose_save_location=self.download_controller.choose_save_location,
                 preview_notification=self.preview_notification,
+                toggle_update_notifications=self.toggle_update_notifications,
                 uninstall_app=self.lifecycle.uninstall_app,
                 change_cookie_mode=self.cookie_panel.change_mode,
                 change_cookie_browser=self.cookie_panel.change_browser,
@@ -271,6 +272,7 @@ class App:
         # text-only. pause_button's icon switches with its state; see
         # DownloadController._set_pause_button_state().
         self.apply_button_icons()
+        self._refresh_update_notification_button()
 
         # First-run download / self-update of yt-dlp.exe (runs in the background).
         self.ytdlp_status.fetch()
@@ -289,7 +291,7 @@ class App:
         # notification is sent if a newer release exists.
         self.update_checker.check_on_startup(
             send_notification=send_notification,
-            get_enabled=lambda: self.system_notification_enabled.get(),
+            get_enabled=lambda: self.update_notification_enabled.get(),
             icon=self.app_icon,
         )
 
@@ -298,6 +300,12 @@ class App:
         """The sidebar's "system_notification" checkbox variable (see
         build_app_window()), exposed as a shortcut."""
         return self.ui.system_notification_enabled
+
+    @property
+    def update_notification_enabled(self):
+        """The sidebar's "update_notification" setting variable (see
+        build_sidebar()), exposed as a shortcut."""
+        return self.ui.update_notification_enabled
 
     def run(self) -> None:
         self.ui.root.mainloop()
@@ -421,6 +429,32 @@ class App:
             self.app_state.current_language["system_notification_message"],
             self.preview_icon,
         )
+
+    def toggle_update_notifications(self) -> None:
+        """Icon-only button next to "Check for Updates": switches the automatic
+        update notification on/off. Either way one Windows notification says
+        which way it was switched. Independent of the "notify on completion" checkbox, hence enabled=True."""
+        var = self.update_notification_enabled
+        var.set(not var.get())
+        self._refresh_update_notification_button()
+        lang = self.app_state.current_language
+        message_key = (
+            "update_notification_enabled_message" if var.get()
+            else "update_notification_disabled_message"
+        )
+        send_notification(
+            True,
+            lang["update_notification_toggle_title"],
+            lang[message_key],
+                self.app_icon,
+        )
+
+    def _refresh_update_notification_button(self) -> None:
+        """Sets the toggle's icon for its current state"""
+        icon_file = "notification.png" if self.update_notification_enabled.get() else "no_notification.png"
+        icon = self.make_icon(icon_file, "#fbfbfb")
+        if icon is not None:
+            self.ui.update_notification_button.configure(image=icon, compound="left")
 
     # -- Button icons --------------------------------------------------------
     def make_icon(self, filename: str, color: str, size=BUTTON_ICON_SIZE):
