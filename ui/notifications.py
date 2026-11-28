@@ -3,11 +3,12 @@ User notifications: system notifications (native Windows toast via
 Windows-Toasts) and the in-app toast (a brief label that slides in from the
 bottom-right corner).
 
-System notifications: both call sites — a download finishing
-(core/download_controller.py) and the sidebar's "preview notification" button
-(main.py) — share the same "only if the user's checkbox is on" guard, so it's
-centralized here rather than repeated at each call site. This is also the only
-place that imports windows_toasts, so neither of those callers needs to know it
+System notifications: all of them go through notify() — a download finishing
+(core/download_controller.py), the sidebar's "preview notification" and
+"update notification" toggle buttons (main.py), and the startup update check
+(UpdateChecker, which main.py hands notify() to). Each caller passes its own
+`enabled` flag, since not all of them follow the same setting. This is also the
+only place that imports windows_toasts, so none of the callers needs to know it
 exists.
 
 In-app toast: ToastNotifier (below) owns the slide-in/out animation and its
@@ -54,8 +55,15 @@ APP_ID = "VideoDownloaderToast.Desktop"
 # keep the library's random tag, so they never replace another toast.
 TOAST_TAG = "video-downloader"
 
-# What the "open" button sends back when clicked.
+# What each button sends back when clicked.
 _OPEN_ARGUMENT = "open"
+_PLAY_ARGUMENT = "play"
+
+# os.startfile() runs programs and scripts, so "play" only opens these.
+_MEDIA_EXTENSIONS = {
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".3gp", ".ts",
+    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".wav", ".flac",
+}
 
 # Control characters and lone surrogates, which a video title could contain and
 # toast XML can't hold.
@@ -66,6 +74,11 @@ _toaster = None  # created on the first notification, see _get_toaster()
 
 def _clean_text(text: str, max_len: int = 200) -> str:
     return _INVALID_CHARS.sub(" ", str(text))[:max_len]
+
+
+def _is_media_file(path: str) -> bool:
+    return (os.path.isfile(path)
+            and os.path.splitext(path)[1].lower() in _MEDIA_EXTENSIONS)
 
 
 def _get_toaster():
@@ -84,38 +97,53 @@ def _get_toaster():
     return _toaster
 
 
-def _open_folder_button(toast, label: str, target: str) -> None:
-    """Adds the action button. Web URLs are opened by Windows itself. Local
-    folders and files are opened by the app with os.startfile(), which takes the
-    path as it is (no file:/// conversion); such a click only does something
-    while the app is still running."""
-    if target.lower().startswith(("http://", "https://")):
-        toast.AddAction(ToastButton(content=label, launch=target))
-        return
+def _add_buttons(toast, open_path, open_label, play_path, play_label) -> None:
+    """Adds the "play" and "open folder" buttons (each needs its path and its
+    label). Web URLs are opened by Windows itself. Local files and folders are
+    opened by the app with os.startfile(), which takes the path as it is; such
+    a click only does something while the app is still running."""
+    targets = {}  # button argument -> (path, check it has to pass)
 
-    path = os.path.normpath(os.path.abspath(target))
+    if play_path and play_label:
+        toast.AddAction(ToastButton(content=_clean_text(play_label), arguments=_PLAY_ARGUMENT))
+        targets[_PLAY_ARGUMENT] = (os.path.abspath(play_path), _is_media_file)
+
+    if open_path and open_label:
+        label = _clean_text(open_label)
+        if open_path.lower().startswith(("http://", "https://")):
+            toast.AddAction(ToastButton(content=label, launch=open_path))
+        else:
+            toast.AddAction(ToastButton(content=label, arguments=_OPEN_ARGUMENT))
+            targets[_OPEN_ARGUMENT] = (os.path.abspath(open_path), os.path.isdir)
+
+    if not targets:
+        return
 
     def on_activated(args) -> None:
         # Called on a Windows thread. A click on the toast body arrives here
         # too, with other arguments.
-        if args.arguments != _OPEN_ARGUMENT:
+        if args.arguments not in targets:
             return
+        path, is_allowed = targets[args.arguments]
         try:
-            os.startfile(path)
+            if is_allowed(path):
+                os.startfile(path)
+            else:
+                logger.warning("Missing or not allowed, not opening: %s", path)
         except OSError as e:
             logger.warning("Could not open %s: %s", path, e)
 
-    toast.AddAction(ToastButton(content=label, arguments=_OPEN_ARGUMENT))
     toast.on_activated = on_activated
 
 
 def notify(enabled: bool, title: str, message: str, icon: str,
-           open_path: str = None, open_label: str = None) -> None:
+           open_path: str = None, open_label: str = None,
+           play_path: str = None, play_label: str = None) -> None:
     """Shows a native Windows toast, unless `enabled` is False — the user's
     "system_notification" checkbox setting in main.py.
 
-    open_path / open_label (both required together) add an action button that
-    opens a folder, file or URL when clicked.
+    open_path / open_label (both required together) add a button that opens a
+    folder or URL. play_path / play_label add one that plays a media file.
 
     A failure is logged and swallowed: a notification must never stop the
     download queue from moving on to the next item."""
@@ -133,9 +161,8 @@ def notify(enabled: bool, title: str, message: str, icon: str,
         if icon and os.path.isfile(icon):
             toast.AddImage(ToastDisplayImage.fromPath(
                 icon, position=ToastImagePosition.AppLogo))
-        if open_path and open_label:
-            _open_folder_button(toast, _clean_text(open_label), open_path)
-        else:
+        _add_buttons(toast, open_path, open_label, play_path, play_label)
+        if not toast.actions:
             toast.tag = TOAST_TAG
         toast.on_failed = lambda args: logger.warning(
             "Windows could not show the notification: %s", args)

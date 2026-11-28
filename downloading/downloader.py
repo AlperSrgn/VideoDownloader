@@ -116,7 +116,7 @@ class DownloadCallbacks:
     """
     on_progress: Callable
     on_cancel_check: Callable[[], bool]
-    on_done: Callable[[], None]
+    on_done: Callable[[str], None]  # receives the saved file's path
     on_error: Callable[[str], None]
     on_merge_progress: Optional[Callable] = None
     on_pause_check: Optional[Callable[[], bool]] = None
@@ -269,7 +269,8 @@ def _extract_with_access_fallback(exe_path, url, selector, fallback_selector,
 def _run_in_worker(name: str, save_location: str, cb: DownloadCallbacks, lang: dict, impl) -> None:
     """Shared skeleton of download_video / download_audio: starts a daemon
     thread that checks ffmpeg exists, makes sure yt-dlp is available, then
-    calls impl(temp_id, exe_path) -- the part that differs per download.
+    calls impl(temp_id, exe_path) -- the part that differs per download, which
+    returns the path of the saved file (passed on to on_done).
 
     This is the one place that reports the outcome (see the module
     docstring): impl returning normally means success (on_done); anything it
@@ -291,7 +292,7 @@ def _run_in_worker(name: str, save_location: str, cb: DownloadCallbacks, lang: d
             if not os.path.exists(get_ffmpeg_path()):
                 raise _DownloadFailed(lang["ffmpeg_not_found_error"])
             exe_path = ensure_ytdlp(get_appdata_path())
-            impl(temp_id, exe_path)
+            output_path = impl(temp_id, exe_path)
         except DownloadCancelled as e:
             _report_cancelled(cb, e)
         except DownloadStalled as e:
@@ -306,7 +307,7 @@ def _run_in_worker(name: str, save_location: str, cb: DownloadCallbacks, lang: d
             logger.exception("Unexpected error in %s worker", name)
             cb.on_error(classify_generic_exception(e, lang))
         else:
-            cb.on_done()
+            cb.on_done(output_path)
         finally:
             cleanup_temp_files(save_location, f"{TEMP_PREFIX}{temp_id}")
 
@@ -317,7 +318,7 @@ def _run_in_worker(name: str, save_location: str, cb: DownloadCallbacks, lang: d
 # Video download
 # ---------------------------------------------------------------------------
 
-def _download_muxed(job: _DownloadJob, video_format: dict, requested_height: int) -> None:
+def _download_muxed(job: _DownloadJob, video_format: dict, requested_height: int) -> str:
     """Muxed fallback: one file that already has video + audio (plain https,
     or HLS which yt-dlp remuxes with ffmpeg), so no merge step -- the finished
     file is just moved into place. The user is only told about a quality
@@ -354,9 +355,10 @@ def _download_muxed(job: _DownloadJob, video_format: dict, requested_height: int
 
     update_file_timestamp(output_path)
     logger.debug("Download completed (muxed): %s", output_path)
+    return output_path
 
 
-def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dict) -> None:
+def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dict) -> str:
     """Separate video and audio streams: download each, then mux with ffmpeg."""
     cb = job.cb
     logger.info(
@@ -402,6 +404,7 @@ def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dic
 
     update_file_timestamp(output_path)
     logger.debug("Download completed: %s", output_path)
+    return output_path
 
 
 def download_video(
@@ -424,9 +427,10 @@ def download_video(
     quality single-file format, that one is downloaded as-is (no merge) and
     on_notice(message) -- if supplied -- is called from the worker thread so
     the UI can tell the user the quality was reduced (marshal to the UI thread).
-    Runs in a background thread. Calls on_done() on success, on_error(msg)
-    on failure, or on_cancelled() if the user cancelled (falls back to
-    on_error(msg) when on_cancelled isn't supplied).
+    Runs in a background thread. Calls on_done(output_path) with the saved
+    file's path on success, on_error(msg) on failure, or on_cancelled() if the
+    user cancelled (falls back to on_error(msg) when on_cancelled isn't
+    supplied).
     Merge progress is reported via on_merge_progress, based on processed
     seconds.
 
@@ -467,9 +471,8 @@ def download_video(
             info=extraction.info, cb=cb, lang=lang,
         )
         if selection.kind == "muxed":
-            _download_muxed(job, selection.video, video_height)
-        else:
-            _download_and_merge(job, selection.video, selection.audio)
+            return _download_muxed(job, selection.video, video_height)
+        return _download_and_merge(job, selection.video, selection.audio)
 
     _run_in_worker("download_video", save_location, cb, lang, _impl)
 
@@ -571,5 +574,6 @@ def download_audio(
 
         update_file_timestamp(output_path)
         logger.debug("Download completed (audio): %s", output_path)
+        return output_path
 
     _run_in_worker("download_audio", save_location, cb, lang, _impl)

@@ -243,10 +243,10 @@ class DownloadController:
 
     # -- completion / error handling -----------------------------------------
 
-    def on_download_done(self, success_msg_key: str) -> None:
-        self.root.after(0, lambda: self._finalize_download(success_msg_key))
+    def on_download_done(self, success_msg_key: str, output_path: str) -> None:
+        self.root.after(0, lambda: self._finalize_download(success_msg_key, output_path))
 
-    def _finalize_download(self, success_msg_key: str) -> None:
+    def _finalize_download(self, success_msg_key: str, output_path: str) -> None:
         lang = self.lang
         # The item is still current here (it is cleared in
         # _advance_queue_or_reset below). Its preview title, when the preview
@@ -259,8 +259,10 @@ class DownloadController:
             lang["operation_completed_message"],
             video_title or lang[success_msg_key],
             self.notification_icon,
-            open_path=self.app_state.save_location,
+            open_path=item.get("save_location", self.app_state.save_location),
             open_label=lang.get("open_folder_notification_button", "Open folder"),
+            play_path=output_path,
+            play_label=lang.get("play_notification_button", "Play"),
         )
         self._advance_queue_or_reset()
 
@@ -490,10 +492,12 @@ class DownloadController:
     def _start_download(self, item: dict) -> None:
         quality_key = item["quality_key"]
         # save_location is read when the item starts, not when it was
-        # queued, so a folder changed in the meantime applies.
+        # queued, so a folder changed in the meantime applies. Remembered on
+        # the item so the "Open folder" notification button points there.
+        item["save_location"] = self.app_state.save_location
         common = dict(
             url=item["url"],
-            save_location=self.app_state.save_location,
+            save_location=item["save_location"],
             on_progress=self.on_progress,
             on_cancel_check=self.on_cancel_check,
             on_error=self.on_download_error,
@@ -505,13 +509,13 @@ class DownloadController:
         if quality_key == "audio":
             download_audio(
                 **common,
-                on_done=lambda: self.on_download_done("audio_download_complete_message"),
+                on_done=lambda path: self.on_download_done("audio_download_complete_message", path),
             )
         else:
             download_video(
                 **common,
                 target_resolution=quality_key,
-                on_done=lambda: self.on_download_done("download_complete_message"),
+                on_done=lambda path: self.on_download_done("download_complete_message", path),
             )
 
     def cancel_download(self) -> None:
