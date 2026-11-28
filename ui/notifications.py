@@ -1,13 +1,13 @@
 """
-User notifications: system notifications (native Windows toast via winotify)
-and the in-app toast (a brief label that slides in from the bottom-right
-corner).
+User notifications: system notifications (native Windows toast via
+Windows-Toasts) and the in-app toast (a brief label that slides in from the
+bottom-right corner).
 
 System notifications: both call sites — a download finishing
 (core/download_controller.py) and the sidebar's "preview notification" button
 (main.py) — share the same "only if the user's checkbox is on" guard, so it's
 centralized here rather than repeated at each call site. This is also the only
-place that imports winotify, so neither of those callers needs to know it
+place that imports windows_toasts, so neither of those callers needs to know it
 exists.
 
 In-app toast: ToastNotifier (below) owns the slide-in/out animation and its
@@ -18,22 +18,95 @@ shows/hides it, it doesn't decide *when* a toast appears.
 
 import logging
 import os
-import threading
+import re
+from pathlib import Path
 
-from winotify import Notification, audio
+from utils import get_icon_path
 
 logger = logging.getLogger(__name__)
 
+# Windows-Toasts raises on import on unsupported Windows versions (older than
+# Windows 10). Notifications are optional, so that must not stop the app.
+try:
+    from windows_toasts import (
+        InteractableWindowsToaster,
+        Toast,
+        ToastAudio,
+        ToastButton,
+        ToastDisplayImage,
+        ToastDuration,
+        ToastImagePosition,
+    )
+    from windows_toasts.register_hkey_aumid import register_hkey
+    _import_error = None
+except Exception as e:
+    _import_error = e
+
 # Name Windows shows as the toast's source (and in Settings > Notifications).
-# Without this, Windows falls back to the executable's name (e.g. "main.exe").
 APP_DISPLAY_NAME = "Video Downloader"
 
+# Identifies the app to Windows (AppUserModelID). Registered under
+# HKCU\\Software\\Classes\\AppUserModelId; the installer removes it on uninstall.
+APP_ID = "VideoDownloaderToast.Desktop"
 
-def _launch_target(path: str) -> str:
-    """What the toast button opens. A plain path works for files and folders
-    in most setups; if a folder does not open on some machine, switch this to
-    `pathlib.Path(path).as_uri()` (a file:/// URI)."""
-    return path
+# Shared by the toasts without an action button, so a new one immediately
+# replaces the previous one. Toasts with an action button (finished downloads)
+# keep the library's random tag, so they never replace another toast.
+TOAST_TAG = "video-downloader"
+
+# What the "open" button sends back when clicked.
+_OPEN_ARGUMENT = "open"
+
+# Control characters and lone surrogates, which a video title could contain and
+# toast XML can't hold.
+_INVALID_CHARS = re.compile(r"[\x00-\x1f\ud800-\udfff\ufffe\uffff]+")
+
+_toaster = None  # created on the first notification, see _get_toaster()
+
+
+def _clean_text(text: str, max_len: int = 200) -> str:
+    return _INVALID_CHARS.sub(" ", str(text))[:max_len]
+
+
+def _get_toaster():
+    """Registers the app ID and creates the toaster, once per run. Buttons need
+    InteractableWindowsToaster; without our own app ID, toasts would be shown
+    as coming from Command Prompt."""
+    global _toaster
+    if _toaster is None:
+        app_icon = Path(get_icon_path("appIcon.ico"))
+        try:
+            register_hkey(APP_ID, APP_DISPLAY_NAME,
+                          app_icon if app_icon.is_file() else None)
+        except Exception as e:  # e.g. registry writes blocked by policy
+            logger.warning("Could not register the notification app ID: %s", e)
+        _toaster = InteractableWindowsToaster(APP_DISPLAY_NAME, APP_ID)
+    return _toaster
+
+
+def _open_folder_button(toast, label: str, target: str) -> None:
+    """Adds the action button. Web URLs are opened by Windows itself. Local
+    folders and files are opened by the app with os.startfile(), which takes the
+    path as it is (no file:/// conversion); such a click only does something
+    while the app is still running."""
+    if target.lower().startswith(("http://", "https://")):
+        toast.AddAction(ToastButton(content=label, launch=target))
+        return
+
+    path = os.path.normpath(os.path.abspath(target))
+
+    def on_activated(args) -> None:
+        # Called on a Windows thread. A click on the toast body arrives here
+        # too, with other arguments.
+        if args.arguments != _OPEN_ARGUMENT:
+            return
+        try:
+            os.startfile(path)
+        except OSError as e:
+            logger.warning("Could not open %s: %s", path, e)
+
+    toast.AddAction(ToastButton(content=label, arguments=_OPEN_ARGUMENT))
+    toast.on_activated = on_activated
 
 
 def notify(enabled: bool, title: str, message: str, icon: str,
@@ -44,30 +117,31 @@ def notify(enabled: bool, title: str, message: str, icon: str,
     open_path / open_label (both required together) add an action button that
     opens a folder, file or URL when clicked.
 
-    The toast is shown on a short-lived background thread: winotify starts a
-    PowerShell process to display it, which must not block the Tk main loop.
     A failure is logged and swallowed: a notification must never stop the
     download queue from moving on to the next item."""
     if not enabled:
         return
-
-    def _show():
-        try:
-            toast = Notification(
-                app_id=APP_DISPLAY_NAME,
-                title=title,
-                msg=message,
-                icon=icon if icon and os.path.isfile(icon) else "",
-                duration="short",
-            )
-            toast.set_audio(audio.Default, loop=False)
-            if open_path and open_label:
-                toast.add_actions(label=open_label, launch=_launch_target(open_path))
-            toast.show()
-        except Exception as e:
-            logger.warning("System notification failed: %s", e)
-
-    threading.Thread(target=_show, daemon=True).start()
+    if _import_error is not None:
+        logger.warning("System notifications unavailable: %s", _import_error)
+        return
+    try:
+        toast = Toast(
+            [_clean_text(title), _clean_text(message)],
+            audio=ToastAudio(),
+            duration=ToastDuration.Short,
+        )
+        if icon and os.path.isfile(icon):
+            toast.AddImage(ToastDisplayImage.fromPath(
+                icon, position=ToastImagePosition.AppLogo))
+        if open_path and open_label:
+            _open_folder_button(toast, _clean_text(open_label), open_path)
+        else:
+            toast.tag = TOAST_TAG
+        toast.on_failed = lambda args: logger.warning(
+            "Windows could not show the notification: %s", args)
+        _get_toaster().show_toast(toast)
+    except Exception as e:
+        logger.warning("System notification failed: %s", e)
 
 
 class ToastNotifier:

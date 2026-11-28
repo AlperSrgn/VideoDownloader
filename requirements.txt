@@ -1,5 +1,5 @@
 customtkinter
 Pillow
 psutil
-winotify
+windows-toasts==1.4.0
 imageio-ffmpeg==0.6.0
