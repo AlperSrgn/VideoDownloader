@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # App version & "Check for Updates"
 # ---------------------------------------------------------------------------
 # Update on every release — must match Inno Setup AppVersion for accurate GitHub tag comparison.
-APP_VERSION = "3.12.0"
+APP_VERSION = "3.13.0"
 
 GITHUB_REPO = "AlperSrgn/VideoDownloader"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
