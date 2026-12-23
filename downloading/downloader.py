@@ -13,10 +13,11 @@ What happens, in order:
      cookies + Deno only for age-restricted / members-only videos.
   3. download_video() either downloads one combined (muxed) file -- the
      fallback when YouTube offers no separate streams -- or downloads video
-     and audio separately and merges them with ffmpeg; download_audio()
+     and audio in parallel and merges them with ffmpeg; download_audio()
      downloads the raw audio and converts it to mp3.
-  4. Every phase feeds one progress bar through fixed weights (see the
-     *_WEIGHT constants), not file sizes, because some formats report none.
+  4. Every phase feeds one progress bar through the *_WEIGHT constants. The
+     parallel video + audio download shares its slice by file size when both
+     sizes are known, and by fixed weights otherwise.
 
 Error flow: the steps never report a failure themselves. A failing step
 raises -- an engine exception from process_runner, or _DownloadFailed carrying
@@ -37,7 +38,7 @@ import logging
 import os
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Optional
 
 from settings import get_appdata_path
@@ -85,13 +86,15 @@ logger = logging.getLogger(__name__)
 # per-download UUID), including yt-dlp's own .part/.ytdl side files.
 TEMP_PREFIX = ".ytdlp_tmp_"
 
-# Fixed weights combine video download, audio download and ffmpeg merge into
-# one progress bar. They are fixed (not derived from file sizes) because some
-# DASH/adaptive formats report no filesize, which left progress stuck at 0%,
-# and fragmented downloads made a size-based total fluctuate.
-VIDEO_PHASE_WEIGHT = 75
-AUDIO_PHASE_WEIGHT = 15
+# Video and audio are downloaded at the same time and together fill
+# DOWNLOAD_WEIGHT of the progress bar; the ffmpeg merge fills the rest.
+# When both formats report a filesize, the download slice is split between them
+# by size. Some DASH/adaptive formats report none, so the FALLBACK_* shares are
+# used then. The split is decided once, before the download starts, so the bar
+# does not jump when yt-dlp re-estimates a size.
+DOWNLOAD_WEIGHT = 90
 MERGE_PHASE_WEIGHT = 10
+FALLBACK_VIDEO_SHARE = 0.83
 
 # Audio-only flow: download the raw audio track, then convert it to mp3
 # ourselves (see download_audio) so the conversion step reports progress
@@ -358,8 +361,77 @@ def _download_muxed(job: _DownloadJob, video_format: dict, requested_height: int
     return output_path
 
 
+def _download_parallel(job: _DownloadJob, video_format: dict, audio_format: dict) -> None:
+    """Runs the video and audio downloads at the same time and reports them as
+    one progress. Returns when both have finished.
+
+    Pause and cancel reach both downloads, because each polls the same
+    callbacks. If one fails, the other is stopped and the first error is
+    raised. Both threads have ended by then, so temp files can be cleaned up.
+    """
+    formats = {"video": video_format, "audio": audio_format}
+    sizes = {name: known_size_mb(fmt) for name, fmt in formats.items()}
+
+    if sizes["video"] and sizes["audio"]:
+        video_share = sizes["video"] / (sizes["video"] + sizes["audio"])
+    else:
+        video_share = FALLBACK_VIDEO_SHARE
+    weights = {
+        "video": DOWNLOAD_WEIGHT * video_share,
+        "audio": DOWNLOAD_WEIGHT * (1 - video_share),
+    }
+
+    # Latest (percent, downloaded_mb, total_mb, eta) of each download.
+    state = {name: (0.0, 0.0, sizes[name] or 0.0, "--:--") for name in formats}
+    lock = threading.Lock()
+    stop = threading.Event()
+    errors = []
+
+    def cancelled() -> bool:
+        return stop.is_set() or job.cb.on_cancel_check()
+
+    shared = replace(job, cb=replace(job.cb, on_cancel_check=cancelled))
+
+    def download(name: str) -> None:
+        def progress(percent, downloaded_mb, total_mb, eta):
+            # Reported inside the lock so an older total never arrives last.
+            with lock:
+                state[name] = (percent, downloaded_mb, total_mb or 0.0, eta)
+                video, audio = state["video"], state["audio"]
+                job.cb.on_progress(
+                    (weights["video"] * video[0] + weights["audio"] * audio[0]) / 100,
+                    video[1] + audio[1],
+                    video[2] + audio[2],
+                    # Video is normally the longer one.
+                    video[3] if video[0] < 100 else audio[3],
+                )
+
+        try:
+            fmt = formats[name]
+            shared.run_ytdlp(
+                shared.ytdlp_cmd(fmt, f"{job.temp_base}_{name}"),
+                progress, known_total_mb=sizes[name],
+            )
+        except Exception as e:
+            with lock:
+                errors.append(e)
+            stop.set()
+
+    threads = [
+        threading.Thread(target=download, args=(name,), daemon=True) for name in formats
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    if errors:
+        raise errors[0]  # the later one is only the cancellation caused by `stop`
+
+
 def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dict) -> str:
-    """Separate video and audio streams: download each, then mux with ffmpeg."""
+    """Separate video and audio streams: download both in parallel, then mux
+    them with ffmpeg."""
     cb = job.cb
     logger.info(
         "Selected client=%s video_format=%s (vcodec=%s, tbr=%s) "
@@ -369,17 +441,7 @@ def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dic
         audio_format.get("format_id"), audio_format.get("acodec"), audio_format.get("abr"),
     )
 
-    video_cmd = job.ytdlp_cmd(video_format, f"{job.temp_base}_video")
-    audio_cmd = job.ytdlp_cmd(audio_format, f"{job.temp_base}_audio")
-
-    job.run_ytdlp(
-        video_cmd, _weighted(cb.on_progress, 0, VIDEO_PHASE_WEIGHT),
-        known_total_mb=known_size_mb(video_format),
-    )
-    job.run_ytdlp(
-        audio_cmd, _weighted(cb.on_progress, VIDEO_PHASE_WEIGHT, AUDIO_PHASE_WEIGHT),
-        known_total_mb=known_size_mb(audio_format),
-    )
+    _download_parallel(job, video_format, audio_format)
 
     video_path = job.find_file("_video")
     audio_path = job.find_file("_audio")
@@ -390,7 +452,7 @@ def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dic
     merge_progress = None
     if cb.on_merge_progress:
         merge_progress = _weighted(
-            cb.on_merge_progress, VIDEO_PHASE_WEIGHT + AUDIO_PHASE_WEIGHT, MERGE_PHASE_WEIGHT,
+            cb.on_merge_progress, DOWNLOAD_WEIGHT, MERGE_PHASE_WEIGHT,
         )
     try:
         job.run_ffmpeg(
@@ -422,7 +484,7 @@ def download_video(
         on_notice=None,
 ) -> None:
     """
-    Downloads video and audio separately, then merges them with ffmpeg.
+    Downloads video and audio in parallel, then merges them with ffmpeg.
     If YouTube offers no separate streams (SABR) but does offer a lower-
     quality single-file format, that one is downloaded as-is (no merge) and
     on_notice(message) -- if supplied -- is called from the worker thread so
@@ -435,7 +497,7 @@ def download_video(
     seconds.
 
     on_pause_check: optional callable checked throughout every phase. The
-    video and audio download phases pause by stopping yt-dlp and relaunching
+    video and audio downloads pause by stopping yt-dlp and relaunching
     it on resume, so it continues the partial file (see run_download's
     docstring for why); the merge phase pauses by suspending ffmpeg in
     place, since it's local CPU work with no network buffering to worry
