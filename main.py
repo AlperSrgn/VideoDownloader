@@ -36,7 +36,7 @@ from downloading.downloader import TEMP_PREFIX
 from languages import LANGUAGES
 from system.process_manager import acquire_single_instance, focus_existing_window
 from system.updater import UpdateChecker, APP_VERSION
-from settings import load_setting, save_setting
+from settings import get_appdata_path, load_setting, save_setting
 from ui.app_window import WINDOW_TITLE_PREFIX, build_app_window
 from ui.notifications import notify as send_notification
 from ui.sidebar.controller import SidebarController
@@ -115,6 +115,7 @@ class App:
         # Temp files (.ytdlp_tmp_*) left if the app closes during a download.
         # Each download uses a new UUID, so they cannot be resumed and can be deleted.
         cleanup_temp_files(self.app_state.save_location, TEMP_PREFIX)
+        cleanup_temp_files(get_appdata_path(), TEMP_PREFIX)  # leftover info JSON files
 
         # -- Download controller -----------------------------------------
         # Created here so build_app_window() can use its methods as button callbacks.

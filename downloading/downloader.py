@@ -11,6 +11,8 @@ What happens, in order:
      temp files afterwards.
   2. The video's formats are looked up (see the `ytdlp` package), retried with
      cookies + Deno only for age-restricted / members-only videos.
+     The result is saved as a JSON file in the app data folder, so the download
+     phases do not extract the video again.
   3. download_video() either downloads one combined (muxed) file -- the
      fallback when YouTube offers no separate streams -- or downloads video
      and audio in parallel and merges them with ffmpeg; download_audio()
@@ -34,6 +36,7 @@ the entry points from the package:
 `from downloading import download_video, download_audio`.
 """
 
+import json
 import logging
 import os
 import threading
@@ -65,6 +68,7 @@ from ytdlp.info import Extraction
 from downloading.ffmpeg_commands import build_ffmpeg_merge_cmd, build_ffmpeg_mp3_cmd
 from downloading.process_runner import (
     known_size_mb,
+    run_download,
     run_download_with_retry,
     run_ffmpeg_merge,
 )
@@ -149,21 +153,41 @@ class _DownloadJob:
     info: dict
     cb: DownloadCallbacks
     lang: dict
+    info_file: Optional[str] = None  # `info` saved as JSON, see _write_info_file
 
-    def ytdlp_cmd(self, fmt: dict, output_template: str, use_ffmpeg: bool = False) -> list:
-        return build_download_cmd(
-            self.exe_path, fmt["format_id"], self.client, output_template, self.url,
-            restricted=self.restricted, use_ffmpeg=use_ffmpeg,
-        )
+    def run_ytdlp(self, fmt: dict, output_template: str, progress_fn,
+                  use_ffmpeg: bool = False) -> None:
+        """One yt-dlp download phase. Raises on failure, stall or cancellation.
 
-    def run_ytdlp(self, cmd: list, progress_fn, known_total_mb=None) -> None:
-        """One yt-dlp download phase, with the HTTP 403 retry (see
-        run_download_with_retry). Raises on failure, stall or cancellation."""
-        run_download_with_retry(
-            cmd, progress_fn, self.cb.on_cancel_check,
+        It first downloads from the saved info file. If that fails (e.g. the
+        stream URLs expired during a long pause, or HTTP 403), it falls back
+        to the normal URL command, which extracts fresh URLs, continues the
+        partial file and has the HTTP 403 retry.
+        """
+        def command(info_json=None):
+            return build_download_cmd(
+                self.exe_path, fmt["format_id"], self.client, output_template, self.url,
+                restricted=self.restricted, use_ffmpeg=use_ffmpeg, info_json=info_json,
+            )
+
+        args = (
+            progress_fn, self.cb.on_cancel_check,
             self.lang["download_canceled_message"], self.lang["error_download_stalled"],
-            known_total_mb=known_total_mb, on_pause_check=self.cb.on_pause_check,
         )
+        options = {
+            "known_total_mb": known_size_mb(fmt),
+            "on_pause_check": self.cb.on_pause_check,
+        }
+        if self.info_file:
+            try:
+                run_download(command(self.info_file), *args, **options)
+                return
+            except YtDlpProcessError as e:
+                logger.warning(
+                    "Download from the info file failed (exit=%s); extracting again: %s",
+                    e.returncode, e.output[-500:],
+                )
+        run_download_with_retry(command(), *args, **options)
 
     def run_ffmpeg(self, cmd: list, progress_fn, output_path: str) -> None:
         """The ffmpeg merge / mp3 conversion step. Raises on failure or
@@ -270,6 +294,24 @@ def _extract_with_access_fallback(exe_path, url, selector, fallback_selector,
     return extraction
 
 
+def _write_info_file(temp_id: str, info: dict) -> Optional[str]:
+    """Saves the extracted info for --load-info-json and returns its path, or
+    None if it cannot be written (the download then uses the URL as before).
+
+    It goes to the app data folder, not the save folder: it holds stream URLs
+    and, for restricted videos, possibly cookies. The name starts with the
+    download's temp prefix, so the usual cleanup removes it.
+    """
+    path = os.path.join(get_appdata_path(), f"{TEMP_PREFIX}{temp_id}.info.json")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(info, f)
+    except (OSError, TypeError, ValueError) as e:
+        logger.warning("Could not write info file: %s", e)
+        return None
+    return path
+
+
 def _run_in_worker(name: str, save_location: str, cb: DownloadCallbacks, lang: dict, impl) -> None:
     """Shared skeleton of download_video / download_audio: starts a daemon
     thread that checks ffmpeg exists, makes sure yt-dlp is available, then
@@ -314,6 +356,7 @@ def _run_in_worker(name: str, save_location: str, cb: DownloadCallbacks, lang: d
             cb.on_done(output_path)
         finally:
             cleanup_temp_files(save_location, f"{TEMP_PREFIX}{temp_id}")
+            cleanup_temp_files(get_appdata_path(), f"{TEMP_PREFIX}{temp_id}")
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -344,8 +387,7 @@ def _download_muxed(job: _DownloadJob, video_format: dict, requested_height: int
             "for this video, so it will be downloaded at that quality.",
         ).replace("{height}", str(height)))
 
-    cmd = job.ytdlp_cmd(video_format, f"{job.temp_base}_video", use_ffmpeg=True)
-    job.run_ytdlp(cmd, cb.on_progress, known_total_mb=known_size_mb(video_format))
+    job.run_ytdlp(video_format, f"{job.temp_base}_video", cb.on_progress, use_ffmpeg=True)
 
     downloaded_path = job.find_file("_video")
 
@@ -409,11 +451,7 @@ def _download_parallel(job: _DownloadJob, video_format: dict, audio_format: dict
                 )
 
         try:
-            fmt = formats[name]
-            shared.run_ytdlp(
-                shared.ytdlp_cmd(fmt, f"{job.temp_base}_{name}"),
-                progress, known_total_mb=sizes[name],
-            )
+            shared.run_ytdlp(formats[name], f"{job.temp_base}_{name}", progress)
         except Exception as e:
             with lock:
                 errors.append(e)
@@ -539,6 +577,7 @@ def download_video(
             temp_base=os.path.join(save_location, f"{TEMP_PREFIX}{temp_id}"),
             safe_title=sanitize_filename(extraction.info.get("title", "video")),
             info=extraction.info, cb=cb, lang=lang,
+            info_file=_write_info_file(temp_id, extraction.info),
         )
         if selection.kind == "muxed":
             return _download_muxed(job, selection.video, video_height)
@@ -614,6 +653,7 @@ def download_audio(
             temp_base=os.path.join(save_location, f"{TEMP_PREFIX}{temp_id}"),
             safe_title=sanitize_filename(info.get("title", "audio")),
             info=info, cb=cb, lang=lang,
+            info_file=_write_info_file(temp_id, info),
         )
         output_filename = unique_filename(save_location, f"{job.safe_title}.mp3")
         output_path = os.path.join(save_location, output_filename)
@@ -622,9 +662,8 @@ def download_audio(
         # The mp3 conversion is done ourselves below so its progress can be
         # reported instead of running invisibly inside yt-dlp.
         job.run_ytdlp(
-            job.ytdlp_cmd(chosen_audio, job.temp_base),
+            chosen_audio, job.temp_base,
             _weighted(cb.on_progress, 0, AUDIO_DOWNLOAD_WEIGHT),
-            known_total_mb=known_size_mb(chosen_audio),
         )
 
         raw_audio_path = job.find_file()

@@ -78,7 +78,8 @@ def build_playlist_cmd(exe_path: str, url: str, restricted: bool = False) -> lis
 def build_download_cmd(exe_path: str, format_id: str, client: Optional[str],
                        output_template: str, url: str,
                        restricted: bool = False,
-                       use_ffmpeg: bool = False) -> list:
+                       use_ffmpeg: bool = False,
+                       info_json: Optional[str] = None) -> list:
     """Builds a yt-dlp download command for one phase (a video track, an
     audio track, or an audio-only download) — only the format id and
     output template differ between call sites, so this is the one place
@@ -95,6 +96,10 @@ def build_download_cmd(exe_path: str, format_id: str, client: Optional[str],
 
     restricted=True (video that needs a login) adds the user's cookies, plus
     Deno on YouTube; normal videos get neither (see access_args).
+
+    info_json: path of the saved --dump-json output. yt-dlp then downloads from
+    it instead of extracting the video again, and the URL is not passed. `url`
+    is still needed to decide the access arguments.
     """
     return [
         exe_path,
@@ -105,5 +110,5 @@ def build_download_cmd(exe_path: str, format_id: str, client: Optional[str],
         "--newline", "--no-warnings",
         "--continue",
         "-o", f"{output_template}.%(ext)s",
-        url,
+        *(["--load-info-json", info_json] if info_json else [url]),
     ]
