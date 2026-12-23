@@ -99,7 +99,12 @@ class Selection:
 FormatSelector = Callable[[list], Optional[Selection]]
 
 
-def _select_original_audio(audio_formats: list):
+# An AAC track below this bitrate (kbps) is not preferred over a better one in
+# another codec just to avoid re-encoding.
+_MIN_PREFERRED_AAC_ABR = 96
+
+
+def _select_original_audio(audio_formats: list, prefer_aac: bool = False):
     """
     Selects the *original* audio track instead of an auto-dubbed one.
 
@@ -108,6 +113,9 @@ def _select_original_audio(audio_formats: list):
 
     First, formats with the highest language_preference are selected;
     ties are then resolved by bitrate.
+
+    prefer_aac=True picks a good enough AAC track of that language if there is
+    one, so the merge step can copy the audio instead of re-encoding it.
     """
     if not audio_formats:
         return None
@@ -117,6 +125,13 @@ def _select_original_audio(audio_formats: list):
         f for f in audio_formats
         if (f.get("language_preference") or -1) == max_pref
     ]
+    if prefer_aac:
+        aac = [
+            f for f in original_candidates
+            if (f.get("acodec") or "").startswith(("mp4a", "aac"))
+            and (f.get("abr") or 0) >= _MIN_PREFERRED_AAC_ABR
+        ]
+        original_candidates = aac or original_candidates
     chosen = max(original_candidates, key=lambda x: x.get("abr") or 0)
 
     logger.debug(
@@ -156,7 +171,7 @@ def find_suitable_format(formats: list, video_height: int) -> Optional[Selection
         (f for f in video_formats if resolution_of(f) == height),
         key=lambda x: x.get("tbr") or 0,
     )
-    chosen_audio = _select_original_audio(audio_formats)
+    chosen_audio = _select_original_audio(audio_formats, prefer_aac=True)
 
     logger.debug(
         "Compatible formats found — Video: %s (%dp), Audio: %s",

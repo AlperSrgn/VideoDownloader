@@ -86,15 +86,16 @@ logger = logging.getLogger(__name__)
 # per-download UUID), including yt-dlp's own .part/.ytdl side files.
 TEMP_PREFIX = ".ytdlp_tmp_"
 
-# Video and audio are downloaded at the same time and together fill
-# DOWNLOAD_WEIGHT of the progress bar; the ffmpeg merge fills the rest.
+# Video and audio are downloaded at the same time. The ffmpeg merge gets a
+# small slice of the progress bar and the downloads share the rest. The slice
+# depends on the merge: copying AAC audio is nearly instant, re-encoding is not.
 # When both formats report a filesize, the download slice is split between them
-# by size. Some DASH/adaptive formats report none, so the FALLBACK_* shares are
+# by size. Some DASH/adaptive formats report none, so FALLBACK_VIDEO_SHARE is
 # used then. The split is decided once, before the download starts, so the bar
 # does not jump when yt-dlp re-estimates a size.
-DOWNLOAD_WEIGHT = 90
-MERGE_PHASE_WEIGHT = 10
-FALLBACK_VIDEO_SHARE = 0.83
+MERGE_PHASE_WEIGHT = 10      # audio is re-encoded
+COPY_MERGE_PHASE_WEIGHT = 2  # audio is copied
+FALLBACK_VIDEO_SHARE = 0.83  # video's part of the download slice
 
 # Audio-only flow: download the raw audio track, then convert it to mp3
 # ourselves (see download_audio) so the conversion step reports progress
@@ -361,9 +362,10 @@ def _download_muxed(job: _DownloadJob, video_format: dict, requested_height: int
     return output_path
 
 
-def _download_parallel(job: _DownloadJob, video_format: dict, audio_format: dict) -> None:
+def _download_parallel(job: _DownloadJob, video_format: dict, audio_format: dict,
+                       download_weight: float) -> None:
     """Runs the video and audio downloads at the same time and reports them as
-    one progress. Returns when both have finished.
+    one progress from 0 to download_weight. Returns when both have finished.
 
     Pause and cancel reach both downloads, because each polls the same
     callbacks. If one fails, the other is stopped and the first error is
@@ -377,8 +379,8 @@ def _download_parallel(job: _DownloadJob, video_format: dict, audio_format: dict
     else:
         video_share = FALLBACK_VIDEO_SHARE
     weights = {
-        "video": DOWNLOAD_WEIGHT * video_share,
-        "audio": DOWNLOAD_WEIGHT * (1 - video_share),
+        "video": download_weight * video_share,
+        "audio": download_weight * (1 - video_share),
     }
 
     # Latest (percent, downloaded_mb, total_mb, eta) of each download.
@@ -441,7 +443,13 @@ def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dic
         audio_format.get("format_id"), audio_format.get("acodec"), audio_format.get("abr"),
     )
 
-    _download_parallel(job, video_format, audio_format)
+    # AAC audio goes into the mp4 as it is; anything else (e.g. Opus) is
+    # re-encoded to AAC.
+    copy_audio = (audio_format.get("acodec") or "").startswith(("mp4a", "aac"))
+    merge_weight = COPY_MERGE_PHASE_WEIGHT if copy_audio else MERGE_PHASE_WEIGHT
+    download_weight = 100 - merge_weight
+
+    _download_parallel(job, video_format, audio_format, download_weight)
 
     video_path = job.find_file("_video")
     audio_path = job.find_file("_audio")
@@ -452,11 +460,11 @@ def _download_and_merge(job: _DownloadJob, video_format: dict, audio_format: dic
     merge_progress = None
     if cb.on_merge_progress:
         merge_progress = _weighted(
-            cb.on_merge_progress, DOWNLOAD_WEIGHT, MERGE_PHASE_WEIGHT,
+            cb.on_merge_progress, download_weight, merge_weight,
         )
     try:
         job.run_ffmpeg(
-            build_ffmpeg_merge_cmd(video_path, audio_path, output_path),
+            build_ffmpeg_merge_cmd(video_path, audio_path, output_path, copy_audio),
             merge_progress, output_path,
         )
     finally:

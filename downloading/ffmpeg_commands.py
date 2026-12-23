@@ -8,15 +8,17 @@ lines are in ytdlp/commands.py.
 from utils import get_ffmpeg_path
 
 
-def build_ffmpeg_merge_cmd(video_path: str, audio_path: str, output_path: str) -> list:
-    """Muxes separate video + audio tracks into one mp4 (video is copied,
-    audio re-encoded to AAC). -progress pipe:1 feeds run_ffmpeg_merge."""
+def build_ffmpeg_merge_cmd(video_path: str, audio_path: str, output_path: str,
+                           copy_audio: bool = False) -> list:
+    """Muxes separate video + audio tracks into one mp4. Video is always
+    copied. Audio is copied when copy_audio=True (it is already AAC), otherwise
+    re-encoded to AAC. -progress pipe:1 feeds run_ffmpeg_merge."""
     return [
         get_ffmpeg_path(), "-y",
         "-i", video_path,
         "-i", audio_path,
         "-c:v", "copy",
-        "-c:a", "aac",
+        "-c:a", "copy" if copy_audio else "aac",
         "-shortest",
         "-progress", "pipe:1",
         "-nostats",
