@@ -1,5 +1,6 @@
 customtkinter
 Pillow
 psutil
+truststore
 windows-toasts==1.4.0
 imageio-ffmpeg==0.6.0

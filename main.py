@@ -52,6 +52,9 @@ from utils import (
     load_button_icon,
 )
 
+import truststore
+truststore.inject_into_ssl()
+
 # ---------------------------------------------------------------------------
 # Single instance
 # ---------------------------------------------------------------------------
