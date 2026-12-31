@@ -23,6 +23,7 @@ CMD = [
     "--noconsole",
     "--add-binary", f"{FFMPEG_PATH};.",
     "--add-data", "icons;icons",
+    "--exclude-module", "imageio_ffmpeg",
     "main.py",
 ]
 

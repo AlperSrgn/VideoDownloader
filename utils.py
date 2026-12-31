@@ -7,7 +7,6 @@ import sys
 import time
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
-import imageio_ffmpeg
 from PIL import Image
 
 from settings import get_appdata_path
@@ -115,6 +114,7 @@ def get_ffmpeg_path() -> str:
     """
     if getattr(sys, "frozen", False):
         return find_glob_file(os.path.join(sys._MEIPASS, "ffmpeg*.exe"))
+    import imageio_ffmpeg
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
