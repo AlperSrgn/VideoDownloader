@@ -1,11 +1,11 @@
 # Video Downloader
 
-[![Release](https://img.shields.io/github/v/release/AlperSrgn/VideoDownloader?color=blue)](https://github.com/AlperSrgn/VideoDownloader/releases)
-[![Downloads](https://img.shields.io/github/downloads/AlperSrgn/VideoDownloader/total?color=green)](https://github.com/AlperSrgn/VideoDownloader/releases)
-[![Screenshots](https://img.shields.io/badge/Screenshots-View-yellow)](https://github.com/AlperSrgn/VideoDownloader#screenshots)
-[![License](https://img.shields.io/github/license/AlperSrgn/VideoDownloader?color=purple)](https://github.com/AlperSrgn/VideoDownloader/blob/master/LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-10%2B-0078D4?logo=windows)](https://github.com/AlperSrgn/VideoDownloader)
-[![Download](https://img.shields.io/badge/Download-Latest%20Version-brightgreen)](https://github.com/AlperSrgn/VideoDownloader#installation)
+[![Release](https://img.shields.io/github/v/release/AlperSrgn/VideoDownloader?style=flat-square&logo=github&logoColor=white&label=Release&color=blue)](https://github.com/AlperSrgn/VideoDownloader/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/AlperSrgn/VideoDownloader/total?style=flat-square&label=Downloads&color=00a693)](https://github.com/AlperSrgn/VideoDownloader/releases)
+[![Screenshots](https://img.shields.io/badge/Screenshots-View-f59e0b?style=flat-square&logo=googlephotos&logoColor=white)](https://github.com/AlperSrgn/VideoDownloader#screenshots)
+[![License](https://img.shields.io/github/license/AlperSrgn/VideoDownloader?style=flat-square&logo=opensourceinitiative&logoColor=white&color=purple)](https://github.com/AlperSrgn/VideoDownloader/blob/master/LICENSE)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11-6366f1?style=flat-square&logo=windows11&logoColor=white)](https://github.com/AlperSrgn/VideoDownloader)
+[![Download](https://img.shields.io/badge/Download-Latest-22c55e?style=flat-square)](https://github.com/AlperSrgn/VideoDownloader#installation)
 
 
 A simple and fast **Windows desktop application** for downloading videos and audio from supported websites.
